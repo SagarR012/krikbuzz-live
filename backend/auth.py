@@ -22,10 +22,14 @@ router = APIRouter(
     tags=["Authentication"]
 )
 
-bearer_scheme = HTTPBearer()
+bearer_scheme = HTTPBearer(auto_error=False)
 
 
-# User Registration
+# =========================
+# USER REGISTRATION / SIGNUP
+# =========================
+
+@router.post("/signup", response_model=UserResponse, status_code=201)
 @router.post("/register", response_model=UserResponse, status_code=201)
 def register(user: UserCreate, db: Session = Depends(get_db)):
 
@@ -47,6 +51,9 @@ def register(user: UserCreate, db: Session = Depends(get_db)):
         points=0
     )
 
+    if hasattr(User, "role"):
+        new_user.role = "fan"
+
     db.add(new_user)
 
     try:
@@ -63,7 +70,10 @@ def register(user: UserCreate, db: Session = Depends(get_db)):
     return new_user
 
 
-# User Login
+# =========================
+# USER LOGIN
+# =========================
+
 @router.post("/login", response_model=Token)
 def login(user: UserLogin, db: Session = Depends(get_db)):
 
@@ -79,21 +89,33 @@ def login(user: UserLogin, db: Session = Depends(get_db)):
             detail="Invalid email or password"
         )
 
-    access_token = create_access_token(
-        {"sub": str(db_user.id)}
-    )
+    access_token = create_access_token({
+        "sub": str(db_user.id)
+    })
 
     return {
+        "token": access_token,
         "access_token": access_token,
-        "token_type": "bearer"
+        "token_type": "bearer",
+        "user": db_user
     }
 
 
-# Get Current Authenticated User
+# =========================
+# GET CURRENT USER
+# =========================
+
 def get_current_user(
-    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
     db: Session = Depends(get_db)
 ):
+
+    if credentials is None:
+        raise HTTPException(
+            status_code=401,
+            detail="Authentication required",
+            headers={"WWW-Authenticate": "Bearer"}
+        )
 
     try:
         payload = jwt.decode(
@@ -125,7 +147,27 @@ def get_current_user(
     return user
 
 
-# User Profile
+# =========================
+# ADMIN AUTHORIZATION
+# =========================
+
+def require_admin(
+    current_user: User = Depends(get_current_user)
+):
+
+    if getattr(current_user, "role", "fan") != "admin":
+        raise HTTPException(
+            status_code=403,
+            detail="Admin access required"
+        )
+
+    return current_user
+
+
+# =========================
+# USER PROFILE
+# =========================
+
 @router.get("/me", response_model=UserResponse)
 def get_profile(
     current_user: User = Depends(get_current_user)

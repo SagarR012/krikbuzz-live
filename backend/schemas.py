@@ -1,4 +1,5 @@
 
+from typing import Literal
 from pydantic import BaseModel, EmailStr, Field, ConfigDict
 
 
@@ -22,13 +23,53 @@ class UserResponse(BaseModel):
     username: str
     email: EmailStr
     points: int
+    role: Literal["fan", "admin"] = "fan"
 
     model_config = ConfigDict(from_attributes=True)
 
 
 class Token(BaseModel):
+    token: str
+    user: UserResponse
     access_token: str
     token_type: str = "bearer"
+
+
+# =========================
+# LIVE PLAYER STATISTICS
+# =========================
+
+class LivePlayerStats(BaseModel):
+    match_player_id: int
+    name: str
+    role: str
+
+    # Batting statistics
+    runs: int = 0
+    balls_faced: int = 0
+    fours: int = 0
+    sixes: int = 0
+    strike_rate: float = 0.0
+
+    is_out: bool = False
+    dismissal: str | None = None
+
+    # Bowling statistics
+    overs: float = 0.0
+    balls_bowled: int = 0
+    maidens: int = 0
+    runs_conceded: int = 0
+    wickets: int = 0
+    wides: int = 0
+    no_balls: int = 0
+    economy: float = 0.0
+
+    # Fielding statistics
+    catches: int = 0
+    run_outs: int = 0
+    stumpings: int = 0
+
+    model_config = ConfigDict(from_attributes=True)
 
 
 # =========================
@@ -47,6 +88,8 @@ class MatchResponse(BaseModel):
 
     # Current innings scoreboard
     batting_team: str | None
+    bowling_team: str | None = None
+
     score: int
     wickets: int
     overs: float
@@ -60,15 +103,33 @@ class MatchResponse(BaseModel):
     current_innings: int = 1
     target: int = 0
 
+    # Match calculations
+    crr: float = 0.0
+    rrr: float | None = None
+    runs_required: int = 0
+    balls_remaining: int = 30
+    max_overs: int = 5
+
+    # Current playing players
+    striker: str | None = None
+    non_striker: str | None = None
+    current_bowler: str | None = None
+
+    # Live player statistics
+    striker_stats: LivePlayerStats | None = None
+    non_striker_stats: LivePlayerStats | None = None
+    bowler_stats: LivePlayerStats | None = None
+
     # Match status and result
     status: str
-    winner: str | None
+    winner: str | None = None
+    result: str | None = None
 
     model_config = ConfigDict(from_attributes=True)
 
 
 # =========================
-# BALL SCHEMA
+# BALL RESPONSE
 # =========================
 
 class BallResponse(BaseModel):

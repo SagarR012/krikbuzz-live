@@ -19,6 +19,7 @@ class User(Base):
     email = Column(String(255), unique=True, nullable=False)
     hashed_password = Column(String(255), nullable=False)
     points = Column(Integer, default=0)
+    role = Column(String(20), default="fan", server_default="fan", nullable=False)
     created_at = Column(
         DateTime(timezone=True), server_default=func.now()
     )
@@ -223,3 +224,64 @@ class PlayerStats(Base):
     catches = Column(Integer, default=0)
     run_outs = Column(Integer, default=0)
     stumpings = Column(Integer, default=0)
+# =========================
+# NEXT BALL PREDICTION MODEL
+# =========================
+
+class BallPrediction(Base):
+    __tablename__ = "ball_predictions"
+
+    __table_args__ = (
+        UniqueConstraint(
+            "match_id",
+            "user_id",
+            "delivery_number",
+            name="uq_ball_prediction"
+        ),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+
+    match_id = Column(
+        Integer,
+        ForeignKey("matches.id"),
+        nullable=False
+    )
+
+    user_id = Column(
+        Integer,
+        ForeignKey("users.id"),
+        nullable=False
+    )
+
+    delivery_number = Column(
+        Integer,
+        nullable=False
+    )
+
+    predicted_outcome = Column(
+        String(30),
+        nullable=False
+    )
+
+    actual_outcome = Column(
+        String(30),
+        nullable=True
+    )
+
+    points = Column(
+        Integer,
+        default=0,
+        nullable=False
+    )
+
+    status = Column(
+        String(20),
+        default="pending",
+        nullable=False
+    )
+
+    created_at = Column(
+        DateTime(timezone=True),
+        server_default=func.now()
+    )

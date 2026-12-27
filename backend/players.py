@@ -4,8 +4,12 @@ from sqlalchemy.orm import Session
 from sqlalchemy import func
 
 from database import get_db
+from auth import require_admin
 import models
 import schemas
+
+# Career statistics import
+from career_stats import get_player_career_stats
 
 
 router = APIRouter(
@@ -25,7 +29,8 @@ router = APIRouter(
 )
 def create_player(
     player: schemas.PlayerCreate,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_admin)
 ):
     existing_player = db.query(models.Player).filter(
         func.lower(models.Player.name) == player.name.lower(),
@@ -84,6 +89,29 @@ def get_team_players(
 
 
 # =========================
+# GET PLAYER CAREER STATS
+# =========================
+
+@router.get("/{player_id}/career-stats")
+def player_career_statistics(
+    player_id: int,
+    db: Session = Depends(get_db)
+):
+    career_stats = get_player_career_stats(
+        db=db,
+        player_id=player_id
+    )
+
+    if career_stats is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Player not found"
+        )
+
+    return career_stats
+
+
+# =========================
 # GET SINGLE PLAYER
 # =========================
 
@@ -119,7 +147,8 @@ def get_player(
 def update_player(
     player_id: int,
     updated_player: schemas.PlayerUpdate,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_admin)
 ):
     player = db.query(models.Player).filter(
         models.Player.id == player_id
@@ -173,7 +202,8 @@ def update_player(
 @router.delete("/{player_id}")
 def delete_player(
     player_id: int,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(require_admin)
 ):
     player = db.query(models.Player).filter(
         models.Player.id == player_id

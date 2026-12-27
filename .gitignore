@@ -28,3 +28,37 @@ build/
 *.log
 # Generated modernization tooling
 backend/.github/modernize/
+# Dependencies
+node_modules/
+venv/
+.venv/
+dist/
+
+# Python cache
+__pycache__/
+*.pyc
+
+# Secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Local databases
+*.db
+*.sqlite
+*.sqlite3
+
+# Temporary and backup files
+*.bak
+*_backup.py
+*_source.txt
+backend/role_backup/
+frontend/update_dismissals.py
+
+# Nested project
+/krikbuzz-live/
+
+# Logs
+*.log

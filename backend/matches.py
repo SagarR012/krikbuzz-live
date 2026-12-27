@@ -1,9 +1,11 @@
 
 import asyncio
+import logging
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy import text
 
 from database import get_db
 from models import Match, Ball, User, Player, MatchPlayer
@@ -16,8 +18,18 @@ from schemas import (
     MatchPlayerResponse
 )
 
-from auth import get_current_user
-from simulator import simulate_match, active_matches
+from auth import require_admin
+
+from simulator import (
+    simulate_match,
+    active_matches,
+    get_live_match_data,
+    calculate_crr,
+    calculate_rrr,
+    MAX_OVERS,
+    MAX_BALLS,
+    MAX_WICKETS
+)
 
 
 router = APIRouter(
@@ -25,16 +37,135 @@ router = APIRouter(
     tags=["Matches"]
 )
 
+simulation_tasks = {}
+logger = logging.getLogger(__name__)
+
+
+# =========================
+# BUILD LIVE MATCH RESPONSE
+# =========================
+
+def build_match_response(match):
+
+    data = MatchResponse.model_validate(
+        match
+    ).model_dump()
+
+    # Convert cricket overs into completed balls
+    completed_overs = int(match.overs or 0)
+
+    remaining_balls = round(
+        ((match.overs or 0) - completed_overs) * 10
+    )
+
+    balls_completed = (
+        completed_overs * 6 + remaining_balls
+    )
+
+    balls_remaining = max(
+        MAX_BALLS - balls_completed, 0
+    )
+
+    innings = match.current_innings or 1
+    target = match.target or 0
+
+    runs_required = (
+        max(target - match.score, 0)
+        if innings == 2
+        else 0
+    )
+
+    bowling_team = (
+        match.team2
+        if match.batting_team == match.team1
+        else match.team1
+    )
+
+    data.update({
+        "bowling_team": bowling_team,
+
+        "crr": calculate_crr(
+            match.score,
+            balls_completed
+        ),
+
+        "rrr": (
+            calculate_rrr(
+                runs_required,
+                balls_remaining
+            )
+            if innings == 2
+            and match.status == "live"
+            else None
+        ),
+
+        "runs_required": runs_required,
+        "balls_remaining": balls_remaining,
+        "max_overs": MAX_OVERS,
+
+        "striker": None,
+        "non_striker": None,
+        "current_bowler": None,
+
+        "striker_stats": None,
+        "non_striker_stats": None,
+        "bowler_stats": None
+    })
+
+    # Merge latest live simulator data
+    if match.status == "live":
+
+        live_data = get_live_match_data(match.id)
+
+        if live_data:
+
+            for key in data:
+
+                if key in live_data and key != "id":
+
+                    data[key] = live_data[key]
+
+    # Reconstruct completed match result
+    if match.status == "completed":
+
+        first_score = match.first_innings_score
+
+        if first_score is not None:
+
+            if match.winner == "Tie":
+
+                data["result"] = "Match tied!"
+
+            elif match.winner == match.team2:
+
+                data["result"] = (
+                    f"{match.team2} won by "
+                    f"{MAX_WICKETS - match.wickets} wickets"
+                )
+
+            elif match.winner == match.team1:
+
+                data["result"] = (
+                    f"{match.team1} won by "
+                    f"{first_score - match.score} runs"
+                )
+
+    return MatchResponse.model_validate(data)
+
 
 # =========================
 # CREATE MATCH
 # =========================
 
-@router.post("", response_model=MatchResponse, status_code=201)
+@router.post(
+    "",
+    response_model=MatchResponse,
+    status_code=201
+)
 def create_match(
     match: MatchCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(require_admin)
 ):
     team1 = match.team1.strip()
     team2 = match.team2.strip()
@@ -59,7 +190,7 @@ def create_match(
     db.commit()
     db.refresh(new_match)
 
-    return new_match
+    return build_match_response(new_match)
 
 
 # =========================
@@ -68,30 +199,44 @@ def create_match(
 
 @router.get("", response_model=list[MatchResponse])
 def get_matches(db: Session = Depends(get_db)):
-    return db.query(Match).order_by(
+
+    matches = db.query(Match).order_by(
         Match.id.desc()
     ).all()
+
+    return [
+        build_match_response(match)
+        for match in matches
+    ]
 
 
 # =========================
 # GET LIVE MATCHES
 # =========================
 
-@router.get("/live", response_model=list[MatchResponse])
+@router.get(
+    "/live",
+    response_model=list[MatchResponse]
+)
 def get_live_matches(db: Session = Depends(get_db)):
-    return db.query(Match).filter(
+
+    matches = db.query(Match).filter(
         Match.status == "live"
     ).all()
 
+    return [
+        build_match_response(match)
+        for match in matches
+    ]
+
 
 # =========================
-# GET SPECIFIC MATCH
+# INTERNAL MATCH HELPER
 # =========================
 
-@router.get("/{match_id}", response_model=MatchResponse)
 def get_match(
     match_id: int,
-    db: Session = Depends(get_db)
+    db: Session
 ):
     match = db.query(Match).filter(
         Match.id == match_id
@@ -104,6 +249,23 @@ def get_match(
         )
 
     return match
+
+
+# =========================
+# GET SPECIFIC MATCH
+# =========================
+
+@router.get(
+    "/{match_id}",
+    response_model=MatchResponse
+)
+def get_match_details(
+    match_id: int,
+    db: Session = Depends(get_db)
+):
+    match = get_match(match_id, db)
+
+    return build_match_response(match)
 
 
 # =========================
@@ -182,6 +344,7 @@ def validate_assignment(
         )
 
     if data.is_playing:
+
         playing = query.filter(
             MatchPlayer.is_playing == True
         )
@@ -193,6 +356,7 @@ def validate_assignment(
             )
 
         if data.batting_order is not None:
+
             if playing.filter(
                 MatchPlayer.batting_order == data.batting_order
             ).first():
@@ -233,7 +397,7 @@ def assign_player(
     match_id: int,
     data: MatchPlayerCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(require_admin)
 ):
     match = get_match(match_id, db)
 
@@ -276,8 +440,10 @@ def assign_player(
 
     try:
         db.commit()
+
     except IntegrityError:
         db.rollback()
+
         raise HTTPException(
             status_code=409,
             detail="Player assignment conflict"
@@ -323,7 +489,7 @@ def update_match_player(
     player_id: int,
     data: MatchPlayerCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(require_admin)
 ):
     match = get_match(match_id, db)
 
@@ -355,7 +521,10 @@ def update_match_player(
         )
 
     team_name = validate_assignment(
-        match, player, data, db,
+        match,
+        player,
+        data,
+        db,
         exclude_id=assignment.id
     )
 
@@ -380,7 +549,7 @@ def remove_match_player(
     match_id: int,
     player_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(require_admin)
 ):
     match = get_match(match_id, db)
 
@@ -419,11 +588,15 @@ def remove_match_player(
 async def start_match(
     match_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(require_admin)
 ):
     match = get_match(match_id, db)
 
-    if match.status == "live" or match_id in active_matches:
+    if (
+        match.status == "live"
+        or match_id in active_matches
+        or match_id in simulation_tasks
+    ):
         raise HTTPException(
             status_code=400,
             detail="Match is already running"
@@ -444,10 +617,106 @@ async def start_match(
     match.status = "live"
     db.commit()
 
-    asyncio.create_task(simulate_match(match_id))
+    task = asyncio.create_task(
+        simulate_match(match_id)
+    )
+
+    simulation_tasks[match_id] = task
+
+    task.add_done_callback(
+        lambda finished: simulation_tasks.pop(
+            match_id, None
+        )
+    )
 
     return {
         "message": "Match simulation started",
         "match_id": match_id,
         "status": "live"
+    }
+
+
+# =========================
+# DELETE MATCH
+# =========================
+
+@router.delete("/{match_id}")
+async def delete_match(
+    match_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_admin)
+):
+    match = get_match(match_id, db)
+
+    if (
+        match_id in active_matches
+        or match_id in simulation_tasks
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="Cannot delete a match while its simulation is running"
+        )
+
+    params = {"match_id": match_id}
+
+    try:
+
+        # Delete dependent player statistics
+        db.execute(text("""
+            DELETE FROM player_stats
+            WHERE match_player_id IN (
+                SELECT id FROM match_players
+                WHERE match_id = :match_id
+            )
+        """), params)
+
+        # Delete dependent match records
+        for table in (
+            "balls",
+            "predictions",
+            "chat",
+            "match_players"
+        ):
+            db.execute(
+                text(
+                    f"DELETE FROM {table} "
+                    "WHERE match_id = :match_id"
+                ),
+                params
+            )
+
+        db.execute(
+            text(
+                "DELETE FROM matches "
+                "WHERE id = :match_id"
+            ),
+            params
+        )
+
+        db.commit()
+
+    except IntegrityError:
+        db.rollback()
+
+        raise HTTPException(
+            status_code=409,
+            detail="Match has related records that prevent deletion"
+        )
+
+    except SQLAlchemyError:
+        db.rollback()
+
+        logger.exception(
+            "Failed to delete match %s",
+            match_id
+        )
+
+        raise HTTPException(
+            status_code=500,
+            detail="Unable to delete match. Check backend logs."
+        )
+
+    return {
+        "message": "Match deleted successfully",
+        "match_id": match_id
     }
