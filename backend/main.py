@@ -1,5 +1,7 @@
-
+import os
 from contextlib import asynccontextmanager
+from datetime import datetime
+from uuid import uuid4
 
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
@@ -34,7 +36,6 @@ async def lifespan(app: FastAPI):
 
     try:
         yield
-
     finally:
         await stop_demo_service()
 
@@ -51,12 +52,19 @@ app = FastAPI(
 # CORS CONFIGURATION
 # =========================
 
+allowed_origins = [
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+]
+
+frontend_url = os.getenv("FRONTEND_URL")
+
+if frontend_url:
+    allowed_origins.append(frontend_url.rstrip("/"))
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:5173",
-        "http://127.0.0.1:5173"
-    ],
+    allow_origins=allowed_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -118,9 +126,11 @@ async def websocket_endpoint(
 
     finally:
         manager.disconnect(match_id, websocket)
-from fastapi import WebSocket, WebSocketDisconnect
-from datetime import datetime
-from uuid import uuid4
+
+
+# =========================
+# FAN CHAT
+# =========================
 
 chat_rooms = {}
 chat_history = {}
