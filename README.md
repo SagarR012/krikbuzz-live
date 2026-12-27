@@ -214,3 +214,19 @@ Frontend URL: http://localhost:5173
 
 Krikbuzz Live demonstrates full-stack development, real-time communication, REST API integration and interactive cricket match experiences using modern web technologies.
 
+
+---
+
+## Developer & Contact
+
+**Developer:** Sagar R
+
+- **Email:** [sagar181721@gmail.com](mailto:sagar181721@gmail.com)
+- **Contact:** +91 6362881306
+- **GitHub:** [SagarR012](https://github.com/SagarR012)
+- **LinkedIn:** [Sagar R](https://www.linkedin.com/in/sagar-r-09923b326)
+- **Project:** [Krikbuzz Live](https://github.com/SagarR012/krikbuzz-live)
+
+---
+
+**Developed with passion for Cricket and Technology.**
